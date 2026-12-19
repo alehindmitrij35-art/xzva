@@ -1,0 +1,61 @@
+name: Dirronlive Chain Parkour
+
+# Проверяется только мод «Паркур на цепи» и его карта DirronChain (100 уровней) + серверный комплект.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+
+      # В репозиторий загружен архив dirronlive-chain-…zip (или сами файлы) — находим папку мода.
+      - name: Unpack uploaded archive
+        shell: bash
+        run: |
+          find_dir() { find "$1" -maxdepth 3 -type f -path "*/tools/ci_chain.sh" | head -1 | xargs -r dirname | xargs -r dirname; }
+          d=$(find_dir "$GITHUB_WORKSPACE")
+          if [ -z "$d" ]; then
+            z=$(ls "$GITHUB_WORKSPACE"/*.zip 2>/dev/null | sort -V | tail -1)
+            if [ -z "$z" ]; then echo "::error title=Нет проекта::в репозитории нет папки dirronlive_chain и нет архива .zip"; exit 1; fi
+            echo "Распаковываю $(basename "$z")"
+            rm -rf "$RUNNER_TEMP/unz" && unzip -q -o "$z" -d "$RUNNER_TEMP/unz"
+            d=$(find_dir "$RUNNER_TEMP/unz")
+            [ -n "$d" ] || { echo "::error title=Архив::в $(basename "$z") нет dirronlive_chain/tools/ci_chain.sh"; exit 1; }
+            echo "::notice title=Архив::распакован $(basename "$z")"
+          fi
+          if [ "$d" != "$GITHUB_WORKSPACE" ]; then
+            rm -rf "$GITHUB_WORKSPACE/chain_build" && cp -a "$d" "$GITHUB_WORKSPACE/chain_build"
+            d="$GITHUB_WORKSPACE/chain_build"
+          fi
+          echo "CHAIN_DIR=$d" >> "$GITHUB_ENV"
+          echo "Папка мода: $d"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build, test in Minecraft, build the world, start the server
+        working-directory: ${{ env.CHAIN_DIR }}
+        run: bash tools/ci_chain.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DirronChain-mod-world-server
+          path: ${{ env.CHAIN_DIR }}/build/kit/*
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: DirronChain-logs
+          path: |
+            ${{ env.CHAIN_DIR }}/*.log
+            ${{ env.CHAIN_DIR }}/build/gametest/report.xml
+            ${{ env.CHAIN_DIR }}/build/reports/tests/
+          if-no-files-found: ignore
